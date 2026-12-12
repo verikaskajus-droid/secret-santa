@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="lt">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Secret Santa 🎄</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Arial;background:linear-gradient(145deg,#103c2c,#176044);color:#183329;min-height:100vh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,560px);background:#fffdf7;border-radius:24px;padding:26px;box-shadow:0 18px 60px #061d1590}
+h1{text-align:center;color:#145238;margin:0 0 6px;font-size:2rem}.sub{text-align:center;color:#64756b;margin:0 0 22px}
+label{font-weight:700;display:block;margin:15px 0 7px}textarea,input{width:100%;padding:13px;border:1px solid #cbd8cf;border-radius:12px;font:inherit;background:white}
+textarea{min-height:150px;resize:vertical}.btn{width:100%;border:0;border-radius:12px;padding:14px;background:#176044;color:white;font-size:1rem;font-weight:700;margin-top:14px;cursor:pointer}.btn:disabled{opacity:.55;cursor:wait}.secondary{background:#e8f1eb;color:#145238}.hidden{display:none}.note{font-size:.9rem;color:#64756b;line-height:1.45}.error{color:#a32222}.success{background:#eaf5ed;border-radius:14px;padding:15px;margin-top:14px}.linkrow{padding:12px 0;border-bottom:1px solid #e4e9e4;overflow-wrap:anywhere}.linkrow strong{display:block;margin-bottom:5px}.small{font-size:.86rem;color:#5e6f64}.result{font-size:1.5rem;font-weight:800;color:#145238;text-align:center;padding:20px 8px}.pill{display:inline-block;background:#e8f1eb;border-radius:99px;padding:5px 10px;font-size:.8rem}
+</style>
+</head>
+<body><main>
+<h1>🎄 Secret Santa</h1><p class="sub">Slaptas dovanų traukimas draugų kompanijai</p>
+
+<section id="creator">
+<label for="names">Dalyvių vardai (po vieną eilutėje)</label>
+<textarea id="names" placeholder="Kajus&#10;Mantas&#10;Lukas&#10;Jonas"></textarea>
+<p class="note">Sukūrus žaidimą, kiekvienam dalyviui bus sukurta atskira privati nuoroda. Išsiųsk kiekvienam tik jo nuorodą.</p>
+<button class="btn" id="create">Sukurti žaidimą 🎁</button>
+<p id="status" class="note" role="status"></p>
+</section>
+
+<section id="links" class="hidden">
+<div class="success"><strong>Žaidimas sukurtas! 🎅</strong><p class="small">Nukopijuok ir išsiųsk kiekvienam jo asmeninę nuorodą. Neįkelk visų nuorodų į bendrą pokalbį.</p></div>
+<div id="linklist"></div>
+<button class="btn secondary" id="copyall">Kopijuoti visas nuorodas</button>
+</section>
+
+<section id="viewer" class="hidden">
+<span class="pill">Tavo privatus rezultatas</span>
+<div id="loading" class="note">Tikrinama nuoroda...</div>
+<div id="resultbox" class="hidden">
+<p id="hello" class="sub"></p>
+<div class="result">🎁 Tu perki dovaną:<br><span id="target"></span></div>
+<p class="note">Laikyk šį rezultatą paslaptyje! Jei reikia, gali užverti puslapį ir vėliau vėl atsidaryti tą pačią nuorodą.</p>
+</div>
+</section>
+</main>
+<script>
+const SUPABASE_URL = "ĮRAŠYK_SAVO_SUPABASE_PROJECT_URL";
+const SUPABASE_ANON_KEY = "ĮRAŠYK_SAVO_SUPABASE_ANON_KEY";
+const $ = id => document.getElementById(id);
+function show(id){["creator","links","viewer"].forEach(x=>$(x).classList.toggle("hidden",x!==id))}
+async function rpc(name,body){
+ const r=await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`,{method:"POST",headers:{"Content-Type":"application/json","apikey":SUPABASE_ANON_KEY,"Authorization":`Bearer ${SUPABASE_ANON_KEY}`},body:JSON.stringify(body)});
+ const data=await r.json(); if(!r.ok) throw new Error(data.message||data.details||"Nepavyko susisiekti su serveriu."); return data;
+}
+const token=new URLSearchParams(location.search).get("t");
+if(token){show("viewer");rpc("get_secret_santa_result",{p_token:token}).then(data=>{
+ $("loading").classList.add("hidden");$("resultbox").classList.remove("hidden");
+ $("hello").textContent=`Labas, ${data[0].giver_name}!`; $("target").textContent=data[0].recipient_name;
+}).catch(e=>{$("loading").textContent="Nuoroda neteisinga arba nebegalioja. "+e.message;});}
+$("create").onclick=async()=>{
+ const names=$("names").value.split(/\n/).map(x=>x.trim()).filter(Boolean);
+ const normalized=names.map(x=>x.toLocaleLowerCase("lt"));
+ if(names.length<2){$("status").textContent="Įrašyk bent 2 dalyvius.";return}
+ if(new Set(normalized).size!==names.length){$("status").textContent="Vardai turi nesikartoti.";return}
+ $("create").disabled=true;$("status").textContent="Kuriamas žaidimas...";
+ try{
+  const data=await rpc("create_secret_santa_game",{p_names:names});
+  const rows=data.map(x=>({name:x.name,url:`${location.origin}${location.pathname}?t=${x.token}`}));
+  window.generatedLinks=rows;
+  $("linklist").innerHTML=rows.map((x,i)=>`<div class="linkrow"><strong>${escapeHtml(x.name)}</strong><span>${escapeHtml(x.url)}</span><button class="btn secondary" data-i="${i}">Kopijuoti ${escapeHtml(x.name)} nuorodą</button></div>`).join("");
+  document.querySelectorAll("[data-i]").forEach(b=>b.onclick=()=>copy(rows[+b.dataset.i].url,b));
+  show("links");$("copyall").onclick=()=>copy(rows.map(x=>`${x.name}: ${x.url}`).join("\n"),$("copyall"));
+ }catch(e){$("status").textContent="Klaida: "+e.message}
+ finally{$("create").disabled=false}
+};
+function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+async function copy(s,b){try{await navigator.clipboard.writeText(s);let old=b.textContent;b.textContent="Nukopijuota ✓";setTimeout(()=>b.textContent=old,1800)}catch(e){alert("Nepavyko nukopijuoti. Pažymėk nuorodą ir nukopijuok rankiniu būdu.")}}
+</script></body></html>
